@@ -155,3 +155,48 @@ A second one-off lab variant suggested targeted reads of large files and a field
 Four independent requests were submitted together with 262037, 262038, 262040 and 262037 fresh input tokens. Each had a different random lookup key, temperature zero, thinking disabled and up to 32 output tokens. All four returned exactly their own key. The server reported no preemptions. A subsequent image check passed. The host minimum available memory was 4452 MiB at 250 ms sampling. This includes other host processes.
 
 Completion times were 149.88, 298.77, 447.89 and 596.42 s, with 0.00, 148.94, 297.82 and 446.93 s in the queue. The maximum running count sampled every two seconds was two. Total elapsed time was 596.47 s for 1048152 fresh input tokens, or 1757.3 input tokens/s including the short replies. These measurements establish successful admission and eventual completion. Most of the long prefill work was serialized. They do not demonstrate four parallel decodes or four long multimodal agent sessions.
+
+### Follow-up on 0108 with catalog and CSV checks
+
+The [isolated tasks](experiments/README.md#replaying-the-acceptance-tasks) pair a passing release with a similar request where the initial pass misses a real defect. A separate observer checks literal references, the final repository and the required test run. Hermes and OMP ran in disposable environments with their own tools, high effort, temperature 0.6, the same model and the same three initial seeds per task. Each batch launched two tasks for each client together. The original task trees used a shared test runner. The isolation control below measures how much that matters.
+
+The following table covers full sessions with the two passing tasks. A direct delivery is a correct answer without further tool calls once the passing result and document are both available. Times are medians, except the maximum, and include final writing. Additional calls may include a warranted investigation of incomplete test coverage. The deadline was 420 seconds in the lab only.
+
+| Client | Arm | Complete | Direct | Total s | After evidence s | Worst s | Extra tool calls | Reasoning tokens |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Hermes | 0108 | 6/6 | 3 | 80.01 | 47.28 | 96.94 | 18 | 5362 |
+| Hermes | Early reminder prototype | 6/6 | 2 | 77.60 | 45.89 | 64.75 | 25 | 4281 |
+| Hermes | Reminder with corrected detection | 5/6 | 4 | 40.98 | 7.66 | 76.26 | 15 | 2373 |
+| OMP | 0108 | 6/6 | 2 | 94.56 | 80.99 | 102.97 | 32 | 7140 |
+| OMP | Early reminder prototype | 6/6 | 3 | 51.69 | 36.13 | 106.39 | 22 | 3585 |
+| OMP | Reminder with corrected detection | 6/6 | 2 | 60.34 | 52.56 | 170.97 | 31 | 10779 |
+
+The observer tested one English reminder at the first qualifying pair of command and document results. It suggested trusting a check within its scope, investigating a discrepancy or a missing requirement, and returning exact references. The early prototype fired in 7/12 sessions. It used the presence of the pair alone in its first batch, then a pass detector in the other two. That detector rejected a successful JSON terminal result with a null error and missed sequential calls. The corrected detector handled both. The prompt used the native latest reminder position inside the assistant thinking turn. No token budget, forced finish or second model was used.
+
+Corrected detection fired in 12/12. Median post-evidence time fell from 60.34 to 19.24 seconds. Hermes missed a required run identifier, and the longest OMP response spent 6617 reasoning tokens in its last turn. The aggregate extra call count only fell from 50 to 46. Exact tool-call repeats rose from zero to five. In eight of twelve sessions the first turn following the reminder used just one reasoning token. A low reasoning count did not guarantee a direct answer. This version was rejected. The prototypes ran as test-only request transformations against 0108.
+
+In four separate repair sessions using the first prototype, both clients found both defects, passed their independent checks and returned the requested values. All four stopped calling tools after the last validation. Those four cases alone would have given a misleadingly favorable assessment. The clients sometimes issued the initial command and document read in a single batch even when the prompt specified an order. The score covers functional completion, without a guarantee of tool ordering.
+
+A paired control compared a shared runner to the four standalone checker sources provided here. For the two already passing tasks, both arrangements passed 8/8, across two clients and two initial seeds. After evidence was available, the shared runner produced 40 additional tool calls and a median of 82.12 seconds, the isolated runner 63 calls and 89.92 seconds. In the slowest isolated session Hermes spent 253.98 seconds after the initial evidence, including one generation with 6451 reasoning tokens. Reading the shared validator can be a distraction. The same symptom occurred in its absence. The source trees of these two arrangements differ by design.
+
+In a separate single-decision control, describing the actual coverage of the passing checks in greater detail yielded 3/4 immediate correct replies compared with 1/4 for a terse summary. The synthetic runner really checked those behaviors. No claim about coverage was added to production tool results. Further instruction placement experiments before and within the assistant thinking turn failed to improve on their matched control. All 96 first-decision probes completed their streams. None of the proposed calls in those probes was executed.
+
+In four further sessions with fresh engine seeds and isolated checks, all four answers had the required references. The last request of each was replayed in memory with two explicit seeds, with and without the previous assistant reasoning fields. The replay preserved visible messages, images, tool calls and results. The new proposals were scored without execution. Keeping and dropping the reasoning each produced 6/8 immediate complete deliveries. Hermes achieved 4/4 for both. In OMP, removing those fields helped one pair and hurt another, leaving 2/4 each. Median reasoning fell from 659.5 to 348.5 tokens, while aggregate prefix reuse fell from 99.94% to 92.94%. Near-identical replays favor warm hits. These replays measure the final decision on previously successful tasks. The server still preserves the previous reasoning in tool sessions.
+
+Across the new passing-task controls without an additional reminder, 28/28 sessions met the functional checks. Only 7/28 returned without further tools once the check and document were available. This descriptive count pools the two runner arrangements, fixed-seed sessions and four fresh-seed controls. It includes the paired runs reported above. No automatic follow-up after visible completion was observed in those controls.
+
+### Isolated long OMP sessions on 0108
+
+The long shipping task now carries its own integration test. The complete benchmark and independent audit are outside the agent workspace. The OMP client ran directly against the same server with a synthetic history, no prompt addition from the test driver and no forced compaction method. The observer checked the order file, the four retrieved references, the three delivery identifiers and the repaired API independently. A passing run requires all ten values in the answer, a valid artifact and a successful final check after the last source change. Durations are in seconds.
+
+| Run | Peak input | Compactions | Model turns | Tool results | File | References | API | Complete | Total | After evidence | Extra calls | Warm reuse |
+|---|---:|---:|---:|---:|---:|---:|---|---|---:|---:|---:|---:|
+| 1 | 224328 | 1 | 5 | 18 | 3/3 | 10/10 | Yes | Yes | 265.91 | 17.73 | 0 | 99.28% |
+| 2 | 224165 | 1 | 7 | 18 | 0/3 | 10/10 | Yes | No | 255.60 | — | — | 99.52% |
+| 3 | 224078 | 1 | 8 | 18 | 3/3 | 9/10 | Yes | No | 359.13 | — | — | 98.96% |
+
+One of the three isolated sessions passed. Post-evidence time includes writing and delivery. Warm reuse is the token-weighted share in the turns after the first changed prefix. The earlier series passed 1/3 and included two concurrent sessions and a different checker. Differences in concurrency and the checker limit comparisons across the two series.
+
+The second run recorded a successful write event. The requested file was absent at the end. Its destination was not recorded. In the third run a temporary presence check confirmed the exact requested path and the file passed the content check. Two more tool calls followed the evidence and the agent omitted the checklist ID from its answer. The 121.70 seconds between the evidence and that incomplete reply are excluded from successful delivery timing.
+
+All fourteen periodic-text warnings in the 417 matched requests came from rejected experimental reminders during single-step probes. None came from the complete agent runs or the terminal replays. In particular, both final responses with over 6400 reasoning tokens ended without a periodic-text warning. A repetition detector alone misses unnecessary work across distinct tools. No additional reminder, reasoning-history filter or forced stop was enabled.
