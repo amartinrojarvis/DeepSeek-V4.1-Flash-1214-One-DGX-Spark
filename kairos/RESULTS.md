@@ -63,3 +63,9 @@ Each boot also ran the same short shipping release task with two isolated Hermes
 | Disabled | OMP | 2/2 | 10, 14 | 91.24, 277.06 |
 
 All eight short sessions delivered correct results. None delivered at the first opportunity. No client issued another main request after a final stop in this comparison. The four-session median interval went from 158.84 s to 123.42 s, with the worst interval moving from 200.32 s to 277.06 s. These small, variable samples do not demonstrate a reliable improvement. The optional profile retains the original pruning default.
+
+### Where the extra time went
+
+Across the four short sessions per client, the median time from the first complete evidence to the start of the final model request was 122.99 s for Hermes and 112.33 s for OMP. Once that request began, median time to the first visible answer text was 5.75 s for Hermes and 56.05 s for OMP. This includes queueing, prompt processing and thinking. Median time from the first visible text to the end of the stream was 5.53 s and 5.23 s respectively. These are separate medians from mixed configurations. They cannot establish a client defect.
+
+In the 277.06 s OMP example, 199.02 s elapsed across extra turns and 14 actions before the final request. Another 73.98 s elapsed before the first visible text of that request, which reported 3422 reasoning tokens. Streaming the visible answer took 4.06 s. A change that only accelerates streaming would miss most of the delay in this example.
