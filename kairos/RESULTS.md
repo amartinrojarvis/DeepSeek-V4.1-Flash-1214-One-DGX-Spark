@@ -69,3 +69,24 @@ All eight short sessions delivered correct results. None delivered at the first 
 Across the four short sessions per client, the median time from the first complete evidence to the start of the final model request was 122.99 s for Hermes and 112.33 s for OMP. Once that request began, median time to the first visible answer text was 5.75 s for Hermes and 56.05 s for OMP. This includes queueing, prompt processing and thinking. Median time from the first visible text to the end of the stream was 5.53 s and 5.23 s respectively. These are separate medians from mixed configurations. They cannot establish a client defect.
 
 In the 277.06 s OMP example, 199.02 s elapsed across extra turns and 14 actions before the final request. Another 73.98 s elapsed before the first visible text of that request, which reported 3422 reasoning tokens. Streaming the visible answer took 4.06 s. A change that only accelerates streaming would miss most of the delay in this example.
+
+## Final experiment with worked tool examples
+
+A temporary adapter put two synthetic demonstrations before the first user request. One demonstration needs another check. The other answers from the evidence already available. The demonstration uses the client's own declared command and read tools. It has no access to the actual fixture or expected references. The client never executes the example calls. The experiment code is isolated in [experiments](experiments/README.md).
+
+The same version through 0107, DSpark, four simultaneous sessions, starting seeds 602 and 603 per client, pruning 0.85 and the original short release task were used. The experiments ran on separate boots with different warm-up and cache states.
+
+| Intervention | Complete | Median seconds after evidence | Additional tool calls, total | Reasoning tokens, whole sessions |
+|---|---:|---:|---:|---:|
+| No demonstrations | 4/4 | 158.84 | 53 | 9742 |
+| Two worked examples | 3/4 | 46.20 | 31 | 2033 |
+
+Hermes omitted a required reference in one run. The median for just the three successful deliveries with demonstrations was 51.07 s. All four requested additional actions. A comparison engine using the same two clients also went beyond three actions, with 7 and 9 additional actions in one run per client. Extra activity on this task is not unique to DeepSeek.
+
+A separate replay at the first opportunity to answer used two histories from the demonstration runs. In each, two seeds were tested with the example prefix removed, encoded as JSON text, or inserted as separate turns. All 12 responses requested tools. The prefix change alone did not reliably change the next decision.
+
+The original request mentioned a compatibility patch. The original fixture had a single initial commit. Adding a parent commit containing the bug and a real fix on top left the tracked file tree identical. Both agents still requested more tools and Hermes missed the same required reference. Dropping the mention of the patch from the request instead resulted in zero extra actions in OMP and seven in Hermes. These were single sessions per condition and client. They suggest sensitivity to scope, without establishing a unique cause.
+
+Both clients successfully repaired both hidden defects, including a catalog compatibility bug requiring a regression test. In all four repairs a successful terminal check was the last required evidence. The model then answered without any further tools in 4.20 to 9.05 seconds. In the eight already-correct DeepSeek releases with examples, where the last evidence arrived by reading the checklist after a successful test, the next decision was to call more tools in seven cases. This is an association. The tasks also differ in whether the agent changed the code, the verification command and the number of turns.
+
+There were no matches to the selected fictional markers in visible answers or tool arguments in the twelve demonstration sessions. The experiment is deliberately excluded from serving. The speed result did not preserve all required facts, and long-context behavior with demonstrations has not been validated.
