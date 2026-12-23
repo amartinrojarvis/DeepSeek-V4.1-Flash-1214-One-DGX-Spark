@@ -37,6 +37,23 @@ python3 -B kairos/decision.py --model "$SERVED_NAME" --port "$PORT"
 
 Use the actual served alias and port. The script sends synthetic requests to loopback, using OPENAI_API_KEY when set. It never executes a tool. One history contains all required facts. A matched history requires an additional offline check. The scorer expects a complete answer in the former and the specific missing check in the latter. It alternates order across seeds, requires a valid stream ending and prints counters. Any failed decision returns a nonzero exit code. This is a one-decision regression probe. End-to-end coding work, a hidden failure, image isolation and long sessions with compaction require separate validation.
 
+## Isolate MoE pruning
+
+The parent recipe defaults to EXPERT_TOPP=0.85. This threshold affects the routed experts retained in the backbone. Sampling top_p controls a different choice, the next token. To reproduce the comparison, use one idle engine at a time. Run the decision probe after each startup with the same seeds. Stop the previous instance normally before starting the other one.
+
+```bash
+python3 -B kairos/decision.py --model "$SERVED_NAME" --port "$PORT" --seeds 712 713 714 755 756 757
+```
+
+For the alternative start only, omit backbone pruning and keep the adaptive bypass setting fixed. Use a separate empty session directory so the KV cache cannot carry over from the baseline.
+
+```bash
+test_dir="$(mktemp -d)"
+EXPERT_TOPP= ADAPT_BYPASS=0 SESSIONS_DIR="$test_dir" bash kairos/start.sh
+```
+
+Check the effective startup flags in case local settings override the environment. The alternative must omit TF_DSV41_EXPERT_TOPP and retain TF_DSV41_ADAPT_BYPASS=0. The model still selects its usual top-k experts. This is an experiment. The default profile is unchanged. After the alternative engine stops, discard only the scratch session directory created for this test.
+
 ## Check image ordering and cache behavior
 
 Install Pillow and the DejaVu fonts in the test environment. The image probe exercises two labels, a second-image change, an order reversal and two exact repeats. A new font changes the input bytes. Use an unseen font or an isolated session directory for a cold test. Do not clear existing user sessions to run this check.

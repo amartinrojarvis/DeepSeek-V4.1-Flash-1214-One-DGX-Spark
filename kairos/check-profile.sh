@@ -24,4 +24,9 @@ test_profile() {
 }
 slots=4 ctx=262144 memo=1 test_profile
 slots=2 ctx=131072 memo=0 test_profile PARALLEL=2 CONTEXT=131072 VISION_MEMO=0
+baseline="$(run "$work/recipe/kairos/start.sh" | tail -1)"
+[[ "$baseline" == *"TF_DSV41_EXPERT_TOPP=0.85 "* ]]
+alt="$(run EXPERT_TOPP= ADAPT_BYPASS=0 SESSIONS_DIR="$work/topk" "$work/recipe/kairos/start.sh" | tail -1)"
+[[ "$alt" != *"TF_DSV41_EXPERT_TOPP="* && "$alt" == *"TF_DSV41_ADAPT_BYPASS=0 "* ]]
+[[ "$alt" == *"$work/topk:/sessions"* ]]
 echo "Profile checks passed"

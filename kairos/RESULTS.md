@@ -29,3 +29,37 @@ A matched two-state probe in decision.py tested an already verified release and 
 In a temporary harness adapter a reminder after every tool result reduced post-verification time on one paired example per client. OMP went from 125.14 s to 40.74 s and Hermes from 26.53 s to 6.24 s. In a long OMP run with this reminder the agent returned early after 238.34 s, omitted a required check and left the bug in place. A second wording missed required output in a short Hermes test. Neither reminder is installed in the recipe. No arbitrary reasoning limit or forced final answer has been added.
 
 The model and quantization were fixed. These measurements do not separate the effects of the weights from other possible causes of extra work. No four-session near-capacity stress qualification was performed on the new binary.
+
+## Follow-up with isolated clients
+
+A third OMP session peaked at 223666 input tokens and returned all ten references after repairing the code. Processing the changed prefix took 146.31 s. The next five turns reused 99.61% of input tokens, with a median 2.82 s and a worst 5.37 s to the first token. Total time was 655.59 s. The temporary conditional reminder never fired in this session. That result cannot be credited to a reminder.
+
+The short release task required two commands in parallel, a read of the generated checklist and three exact references. The initial code was correct. Each cell below counts complete deliveries in three independent sessions. These are exploratory tests with variable server load.
+
+| Lab intervention | Hermes | OMP | Reason to reject |
+|---|---:|---:|---|
+| Conditional reminder after a successful check and a follow-up read | 2/3 | 3/3 | In a separate catalog task OMP supplied the IDs but left an incompatible API unchanged |
+| Repeated request for explicit references | 2/3 | 3/3 | One Hermes session was stopped manually after six detections of a loop with period 83 |
+| Single reminder retained at the same turn boundary | 3/3 | 2/3 | OMP missed a requested reference. One Hermes run added 18 actions in 230.75 s after verification |
+
+The single-reminder variant abstained when the checklist introduced new commands or files in the incomplete release examples. Both clients then fixed the shipping API and OMP fixed the catalog case. No reminder, policy classifier, filtering of tool calls or edits to client history are installed by this branch.
+
+## Isolating MoE top-p pruning
+
+The second boot omitted TF_DSV41_EXPERT_TOPP. It used the same executable through patch 0107, weights, DSpark settings, high effort, temperature 0.6 and a separate session directory. TF_DSV41_ADAPT_BYPASS was 0 on both boots. No completion cues or thinking budgets were used. The six seeds for each state in the decision probe were 712, 713, 714, 755, 756 and 757. Timing and concurrent load differed between boots.
+
+| Backbone top-p | Correct when already verified | Correct when missing one check |
+|---|---:|---:|
+| 0.85 | 2/6 | 6/6 |
+| Disabled | 1/6 | 6/6 |
+
+Each boot also ran the same short shipping release task with two isolated Hermes sessions and two isolated OMP sessions starting together. The first request seeds were 602 and 603 per client. The interval starts at the first request with a valid test and all three references in context. It includes the cost of writing the response. Additional actions are counted separately.
+
+| Backbone top-p | Client | Complete | Actions after verification per run | Seconds after verification per run |
+|---|---|---:|---|---|
+| 0.85 | Hermes | 2/2 | 19, 12 | 170.66, 118.08 |
+| 0.85 | OMP | 2/2 | 9, 13 | 147.02, 200.32 |
+| Disabled | Hermes | 2/2 | 10, 12 | 82.6, 155.59 |
+| Disabled | OMP | 2/2 | 10, 14 | 91.24, 277.06 |
+
+All eight short sessions delivered correct results. None delivered at the first opportunity. No client issued another main request after a final stop in this comparison. The four-session median interval went from 158.84 s to 123.42 s, with the worst interval moving from 200.32 s to 277.06 s. These small, variable samples do not demonstrate a reliable improvement. The optional profile retains the original pruning default.
