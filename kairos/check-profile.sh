@@ -19,8 +19,9 @@ test_profile() {
     for option in "--reasoning-effort high" "--temperature 0.6" "--loop-guard" "--host 127.0.0.1" "--context $ctx" "--parallel $slots" "--max-tokens 131072"; do
         [[ " $cmd " == *" $option "* ]] || { echo "Missing $option"; exit 1; }
     done
+    [[ "$cmd" == *"TF_DSV41_VISION_MEMO=$memo"* ]] || { echo "Vision memo flag missing"; exit 1; }
     [[ "$cmd" != *"--thinking-budget"* && "$cmd" != *"--loop-guard-stop"* && "$cmd" != *"--no-drafts"* && "$cmd" != *"--no-thinking"* ]]
 }
-slots=4 ctx=262144 test_profile
-slots=2 ctx=131072 test_profile PARALLEL=2 CONTEXT=131072
+slots=4 ctx=262144 memo=1 test_profile
+slots=2 ctx=131072 memo=0 test_profile PARALLEL=2 CONTEXT=131072 VISION_MEMO=0
 echo "Profile checks passed"

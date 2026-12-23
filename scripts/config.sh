@@ -492,6 +492,7 @@ dsv41_engine_env() {
     if [[ "${VISION_NATIVE:-0}" == "1" && -z "${VISION_ADDR:-}" ]]; then
       _out+=(
         "TF_DSV41_VISION_NATIVE=1"
+        "TF_DSV41_VISION_MEMO=${VISION_MEMO:-0}"
         "TF_DSV41_VISION_MAX_IMAGES=$VISION_MAX_IMAGES"
         "TF_DSV41_VISION_MAX_ROWS=$VISION_MAX_ROWS"
       )

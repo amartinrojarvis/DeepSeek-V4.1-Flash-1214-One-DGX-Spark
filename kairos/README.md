@@ -1,6 +1,6 @@
 # Kairos • DeepSeek V4.1 Flash 1214 on GB10
 
-Experimental single-Spark branch for debugging long agent sessions. Use the original release for the unmodified TensorFold build. The four patches here are part of the computed image hash and apply to **all new builds from this branch**. The launcher in this directory is optional.
+Experimental single-Spark branch for debugging long agent sessions. Use the original release for the unmodified TensorFold build. The five patches here are part of the computed image hash and apply to **all new builds from this branch**. The launcher in this directory is optional.
 
 ## Reproduce the profile
 
@@ -23,6 +23,7 @@ With a prepared machine and the GPU free, run `bash kairos/start.sh`. This profi
 | 0104 | Join prefetch streams when leaving a prompt window, including a short tail before a wide capture. | [TensorFold b03bcfd](https://github.com/ashhart/TensorFold/commit/b03bcfdba10352dc11c5a16426d81fae62c16d7d) |
 | 0105 | Back off and retry failed captures while preserving previously usable graphs. The backport omits a later regression file and a fixture change absent or divergent at this pin. | [TensorFold be538f0](https://github.com/ashhart/TensorFold/commit/be538f0d49c5eb192b81d53c46eac1f3dc7617ef) |
 | 0106 | Keep empty thought markers in thinking tool histories. Place a latest reminder inside the new assistant turn and avoid duplicate headers. No extra reminders are injected. | [DeepSeek encoding reference](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/blob/main/encoding/encoding.py) |
+| 0107 | Optionally reuse native CUDA image features on the host. Entries belong to one encoder and are keyed by file digest and grid. The image is decoded and validated before lookup. | Local implementation inspired by the second bottleneck discussed in PR 4 |
 
 This branch also retains the earlier long-prefill fallback for unbounded dtopk variants. The TensorFold pin is 83b5b7f186570f74066f31454b43f499d54a8628. Check for overlapping upstream fixes before rebasing.
 
@@ -33,6 +34,19 @@ python3 -B kairos/decision.py --model "$SERVED_NAME" --port "$PORT"
 ```
 
 Use the actual served alias and port. The script sends synthetic requests to loopback, using OPENAI_API_KEY when set. It never executes a tool. One history contains all required facts. A matched history requires an additional offline check. The scorer expects a complete answer in the former and the specific missing check in the latter. It alternates order across seeds, requires a valid stream ending and prints counters. Any failed decision returns a nonzero exit code. This is a one-decision regression probe. End-to-end coding work, a hidden failure, image isolation and long sessions with compaction require separate validation.
+
+## Check image ordering and cache behavior
+
+Install Pillow and the DejaVu fonts in the test environment. The image probe exercises two labels, a second-image change, an order reversal and two exact repeats. A new font changes the input bytes. Use an unseen font or an isolated session directory for a cold test. Do not clear existing user sessions to run this check.
+
+```bash
+(cd kairos && python3 -B -m unittest -q test_vision)
+python3 -B kairos/vision.py --model "$SERVED_NAME" --port "$PORT" --font DejaVuSans-Bold.ttf
+```
+
+The optional Kairos launcher sets VISION_MEMO=1. Use VISION_MEMO=0 at startup to disable this cache. The parent launcher leaves it off by default. Capacity is eight entries and at most 64 MiB of float data per encoder. Eviction uses least recently used order. Cached features remain in process memory until eviction or encoder shutdown. No file is written by this cache. Existing TensorFold KV sessions can independently persist on NVMe. Operators serving multiple trust domains should keep separate processes and storage.
+
+The probe checks the visible labels, stream completion and nonzero prefix hits on identical replays. The cached token count measures KV reuse. A KV hit can come from an earlier run even on a newly started engine. Check the native encoder's memory hit counter in server logs separately. The test only uses synthetic labels, disables thinking and sets temperature to zero.
 
 ## Revert
 

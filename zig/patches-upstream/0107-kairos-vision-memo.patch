@@ -1,0 +1,183 @@
+Opt-in, process-local cache for native vision embeddings, bounded to 64 MiB per encoder.
+
+diff --git a/zig/src/families/deepseek_v41/vision_native.zig b/zig/src/families/deepseek_v41/vision_native.zig
+--- a/zig/src/families/deepseek_v41/vision_native.zig
++++ b/zig/src/families/deepseek_v41/vision_native.zig
+@@ -8,6 +8,7 @@
+ //!   - Active transient: ~183 MiB GPU + ~25 MiB host staging during encode, freed immediately on return.
+ const std = @import("std");
+ const Allocator = std.mem.Allocator;
++const memo = @import("vision_memo.zig");
+ const api = @import("engine_api");
+ const core = @import("core");
+ const picture = core.picture;
+@@ -294,6 +295,8 @@
+     shard_paths: [][:0]u8,
+     tensors: std.StringHashMapUnmanaged(TensorLoc) = .empty,
+     lock: std.atomic.Mutex = .unlocked,
++    reuse: bool = false,
++    encoded: memo.Memo(api.PreparedImage, 64 << 20) = .{},
+
+     pub fn init(
+         gpa: Allocator,
+@@ -414,6 +417,7 @@
+             .max_rows = max_rows,
+             .shard_paths = shard_paths,
+             .tensors = tensors,
++            .reuse = if (std.c.getenv("TF_DSV41_VISION_MEMO")) |v| std.mem.eql(u8, std.mem.span(v), "1") else false,
+         };
+         log.info("dsv41 vision: native streaming BF16 CUDA encoder ({d} tensors across {d} shard(s), 0 MiB idle)", .{
+             tensors.count(), shard_paths.len,
+@@ -422,6 +426,7 @@
+     }
+
+     pub fn deinit(self: *NativeVision) void {
++        self.encoded.clear(self.gpa);
+         var kit = self.tensors.keyIterator();
+         while (kit.next()) |k| self.gpa.free(k.*);
+         self.tensors.deinit(self.gpa);
+@@ -496,6 +501,16 @@
+         // 2. Serialize GPU encode on a dedicated stream with transient scratch freed via defer (0 MiB idle)
+         while (!self.lock.tryLock()) std.Thread.yield() catch {};
+         defer self.lock.unlock();
++
++        // The encoder and its weights belong to this instance. Decode and
++        // validate each input before reusing the matching encoder output.
++        const key: ?memo.Key = if (self.reuse) memo.Key.init(bytes, pl.vit_h, pl.vit_w) else null;
++        if (key) |k| {
++            if (try self.encoded.get(a, k)) |hit| {
++                log.info("dsv41 vision (native): memory hit {d} rows in {d} ms", .{ hit.tokens, nowMs() - t0 });
++                return hit;
++            }
++        }
+
+         try self.ctx.makeCurrent();
+         var stream = try cuda.Stream.init(self.driver, true);
+@@ -752,13 +767,15 @@
+             bytes.len, pl.llm_h, pl.llm_w, span_toks, n_patches, dt_ms, gpu_total >> 20,
+         });
+
+-        return .{
++        const result: api.PreparedImage = .{
+             .pixels = pixels,
+             .gh = span_toks,
+             .gw = @intCast(out_dim),
+             .tokens = span_toks,
+             .hash = hash,
+         };
++        if (key) |k| self.encoded.put(self.gpa, k, result);
++        return result;
+     }
+
+     pub fn explain(err: anyerror) ?[]const u8 {
+diff --git a/zig/src/families/deepseek_v41/vision_memo.zig b/zig/src/families/deepseek_v41/vision_memo.zig
+new file mode 100644
+--- /dev/null
++++ b/zig/src/families/deepseek_v41/vision_memo.zig
+@@ -0,0 +1,106 @@
++//! A small encoder-local LRU. The caller holds NativeVision.lock and supplies
++//! a private, already validated token grid. Each consumer owns its output.
++const std = @import("std");
++const Allocator = std.mem.Allocator;
++
++pub const Key = struct {
++    digest: [32]u8,
++    grid: [2]u32,
++
++    pub fn init(bytes: []const u8, h: u32, w: u32) Key {
++        var digest: [32]u8 = undefined;
++        std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
++        return .{ .digest = digest, .grid = .{ h, w } };
++    }
++};
++
++pub fn Memo(comptime Image: type, comptime budget: usize) type {
++    return struct {
++        const Self = @This();
++        const Entry = struct { key: Key, image: Image };
++        entries: [8]Entry = undefined,
++        count: usize = 0,
++        used: usize = 0,
++
++        fn evict(self: *Self, a: Allocator) void {
++            self.count -= 1;
++            const pixels = self.entries[self.count].image.pixels;
++            self.used -= pixels.len * @sizeOf(f32);
++            a.free(pixels);
++        }
++
++        pub fn clear(self: *Self, a: Allocator) void {
++            while (self.count != 0) self.evict(a);
++        }
++
++        pub fn get(self: *Self, a: Allocator, key: Key) !?Image {
++            for (self.entries[0..self.count], 0..) |entry, i| {
++                if (!std.meta.eql(key, entry.key)) continue;
++                var copy = entry.image;
++                copy.pixels = try a.dupe(f32, copy.pixels);
++                std.mem.copyBackwards(Entry, self.entries[1..][0..i], self.entries[0..i]);
++                self.entries[0] = entry;
++                return copy;
++            }
++            return null;
++        }
++
++        // Only called on a miss. Failure to allocate the cache is nonfatal.
++        pub fn put(self: *Self, a: Allocator, key: Key, image: Image) void {
++            if (image.pixels.len == 0 or image.pixels.len > budget / @sizeOf(f32)) return;
++            const size = image.pixels.len * @sizeOf(f32);
++            while (self.count == self.entries.len or self.used > budget - size) self.evict(a);
++            const pixels = a.dupe(f32, image.pixels) catch return;
++            std.mem.copyBackwards(Entry, self.entries[1..][0..self.count], self.entries[0..self.count]);
++            self.entries[0] = .{ .key = key, .image = image };
++            self.entries[0].image.pixels = pixels;
++            self.count += 1;
++            self.used += size;
++        }
++    };
++}
++
++test "independent copies, grid-sensitive keys, LRU and bounded storage" {
++    const a = std.testing.allocator;
++    const Image = struct { pixels: []f32, tokens: u32 = 1 };
++    var memo: Memo(Image, 8) = .{};
++    defer memo.clear(a);
++    var values = [_]f32{ 1, 2, 3 };
++    const x = Key.init("x", 1, 2);
++    const y = Key.init("y", 1, 2);
++    const z = Key.init("x", 2, 1);
++    memo.put(a, x, .{ .pixels = values[0..1] });
++    values[0] = 9;
++    try std.testing.expect(try memo.get(a, z) == null);
++    try std.testing.expect(try memo.get(a, y) == null);
++    memo.put(a, y, .{ .pixels = values[1..2] });
++    const first = (try memo.get(a, x)).?;
++    defer a.free(first.pixels);
++    try std.testing.expectEqual(@as(f32, 1), first.pixels[0]);
++    first.pixels[0] = 7;
++    memo.put(a, z, .{ .pixels = values[2..3] });
++    try std.testing.expect(try memo.get(a, y) == null);
++    const next = (try memo.get(a, x)).?;
++    defer a.free(next.pixels);
++    try std.testing.expectEqual(@as(f32, 1), next.pixels[0]);
++    memo.put(a, y, .{ .pixels = &values });
++    try std.testing.expect(try memo.get(a, y) == null);
++    try std.testing.expectEqual(@as(usize, 8), memo.used);
++    memo.clear(a);
++    try std.testing.expectEqual(@as(usize, 0), memo.used);
++}
++
++test "entry cap, allocation failure and cleanup" {
++    const a = std.testing.allocator;
++    var memo: Memo(struct { pixels: []f32 }, 256) = .{};
++    defer memo.clear(a);
++    var value = [_]f32{1};
++    for (0..15) |i| memo.put(a, Key.init("x", 1, @intCast(i)), .{ .pixels = &value });
++    try std.testing.expectEqual(@as(usize, 8), memo.count);
++    try std.testing.expect(try memo.get(a, Key.init("x", 1, 6)) == null);
++    var fail = std.testing.FailingAllocator.init(a, .{ .fail_index = 0 });
++    try std.testing.expectError(error.OutOfMemory, memo.get(fail.allocator(), Key.init("x", 1, 14)));
++    memo.clear(a);
++    memo.put(fail.allocator(), Key.init("x", 1, 99), .{ .pixels = &value });
++    try std.testing.expectEqual(@as(usize, 0), memo.used);
++}
