@@ -1,5 +1,7 @@
 <h1 align="center">DeepSeek-V4.1-Flash-1214 EXL3 on One DGX Spark</h1>
 
+> **Experimental Kairos branch** · [Profile, changes, tests and rollback](kairos/README.md) · [Original MiaAI recipe](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-One-DGX-Spark)
+
 <p align="center">
   <img src=".github/hero-one-dgx-spark.webp" alt="DeepSeek-V4.1-Flash-1214 EXL3 on One DGX Spark" width="100%" />
 </p>

@@ -1,0 +1,83 @@
+Align thinking turns with tools with the DeepSeek-V4.1-Flash-1214 reference encoding.
+
+diff --git a/zig/src/families/deepseek_v41/serve/template.zig b/zig/src/families/deepseek_v41/serve/template.zig
+--- a/zig/src/families/deepseek_v41/serve/template.zig
++++ b/zig/src/families/deepseek_v41/serve/template.zig
+@@ -457,6 +457,9 @@
+     const msgs = try messagesOf(&r, messages, o);
+     const drop = o.drop_thinking and !(msgs.len > 0 and msgs[0].tools);
+     const thinking = o.thinking;
++    // In a thinking tool conversation a latest_reminder is inside the current
++    // assistant turn. Remember its header across adjacent reminders.
++    var reminder_header = false;
+     try r.put(BOS);
+     for (msgs, 0..) |m, idx| {
+         if (idx == 0 and (thinking or m.role == .system)) try r.put(SYSTEM);
+@@ -466,6 +469,7 @@
+             try r.put(std.fmt.bufPrint(&buf, "{d}", .{o.budget}) catch unreachable);
+             try r.put(" (range 1-100, the higher the value, the more thorough the reasoning)\n\n");
+         }
++        if (m.role != .latest_reminder and m.role != .assistant) reminder_header = false;
+         switch (m.role) {
+             .system => {
+                 if (idx > 0) try r.put(SYSTEM);
+@@ -489,15 +493,24 @@
+                 }
+             },
+             .latest_reminder => {
++                if (thinking and !drop and idx > 0 and
++                    (msgs[idx - 1].role == .user or (idx > 1 and msgs[idx - 1].role == .system)))
++                {
++                    try r.put(generationPrefix(true));
++                    reminder_header = true;
++                }
+                 try r.put(REMINDER);
+                 try r.content(m.content);
+             },
+             .assistant => {
+-                try r.put(ASSISTANT);
+-                if (thinking and !drop and m.reasoning != null) {
+-                    try r.put(THINK_OPEN);
+-                    try r.requestAssistant(m.reasoning.?);
++                if (!reminder_header) try r.put(ASSISTANT);
++                if (thinking and !drop) {
++                    // Without reasoning_content, the reference renders an empty
++                    // think block, not a bare closing tag.
++                    if (!reminder_header) try r.put(THINK_OPEN);
++                    if (m.reasoning) |rc| try r.requestAssistant(rc);
+                 }
++                reminder_header = false;
+                 try r.put(THINK_END);
+                 try r.contentAssistant(m.content);
+                 if (m.calls.len > 0) try renderCalls(&r, m.calls);
+@@ -506,7 +519,7 @@
+             .tool => unreachable, // merged into user turns
+         }
+     }
+-    if (o.add_generation_prompt) try r.put(generationPrefix(thinking));
++    if (o.add_generation_prompt and !reminder_header) try r.put(generationPrefix(thinking));
+     return .{ .text = r.out.items, .spans = r.spans.items };
+ }
+
+@@ -616,3 +629,21 @@
+     const fake_user_pos = a_pos + a_prefix.len - USER.len;
+     try std.testing.expect(inSpan(out.spans, fake_user_pos, fake_user_pos + USER.len));
+ }
++
++test "thinking with tools keeps empty thought markers and puts reminders inside the new turn" {
++    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
++    defer arena.deinit();
++    const x = arena.allocator();
++    const tools = (try json.parseText(x,
++        \\[{"type":"function","function":{"name":"ping","parameters":{}}}]
++    )).ok;
++    const msgs = (try json.parseText(x,
++        \\[{"role":"user","content":"first"},{"role":"assistant","content":"ok"},
++        \\ {"role":"user","content":"then"},{"role":"latest_reminder","content":"a"},
++        \\ {"role":"latest_reminder","content":"b"}]
++    )).ok;
++    var problem: Problem = .{};
++    const got = try render(x, msgs, .{ .tools = tools.array }, &problem);
++    try std.testing.expect(std.mem.endsWith(u8, got, USER ++ "first" ++ ASSISTANT ++ THINK_OPEN ++ THINK_END ++
++        "ok" ++ EOS ++ USER ++ "then" ++ ASSISTANT ++ THINK_OPEN ++ REMINDER ++ "a" ++ REMINDER ++ "b"));
++}
