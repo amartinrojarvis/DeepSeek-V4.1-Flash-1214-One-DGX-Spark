@@ -1,0 +1,338 @@
+diff --git a/zig/src/families/deepseek_v41/serve/delivery.zig b/zig/src/families/deepseek_v41/serve/delivery.zig
+new file mode 100644
+--- /dev/null
++++ b/zig/src/families/deepseek_v41/serve/delivery.zig
+@@ -0,0 +1,93 @@
++//! Server-side worked examples. Only a render-local slice is constructed.
++//! No tool is run here. The incoming message graph is never modified.
++const std = @import("std");
++const json = @import("json");
++const Value = json.Value;
++const Allocator = std.mem.Allocator;
++const eq = struct {
++    fn same(a: []const u8, b: []const u8) bool {
++        return std.mem.eql(u8, a, b);
++    }
++}.same;
++
++const Fixture = @embedFile("delivery.json");
++const Binding = struct { name: []const u8, key: []const u8 };
++pub const Expansion = struct { items: []const Value, task_index: usize, suffix: []const u8 };
++
++fn bind(tools: []const Value, names: []const []const u8, keys: []const []const u8) ?Binding {
++    for (names) |name| {
++        for (tools) |tool| {
++            if (!tool.typeIs("function") or tool.field("namespace") != null) continue;
++            const f = tool.get("function") orelse continue;
++            if (!eq(f.strField("name") orelse continue, name) or f.field("namespace") != null) continue;
++            const params = f.get("parameters") orelse continue;
++            const props = params.get("properties") orelse continue;
++            next: for (keys) |key| {
++                const prop = props.get(key) orelse continue;
++                if (!eq(prop.strField("type") orelse "string", "string") or prop.has("enum") or prop.has("const")) continue;
++                if (params.field("required")) |required| {
++                    for (required.items() orelse continue :next) |v| {
++                        if (!eq(v.str() orelse continue :next, key)) continue :next;
++                    }
++                }
++                return .{ .name = name, .key = key };
++            }
++        }
++    }
++    return null;
++}
++
++fn textOnly(m: Value) bool {
++    const content = m.field("content") orelse return false;
++    if (content.str()) |s| return s.len > 0;
++    const parts = content.items() orelse return false;
++    if (parts.len == 0) return false;
++    for (parts) |part| {
++        if (!(part.typeIs("text") or part.typeIs("input_text")) or part.strField("text") == null) return false;
++    }
++    return true;
++}
++
++pub fn expand(a: Allocator, ms: []const Value, tools: []const Value) Allocator.Error!?Expansion {
++    // Match the declared operations, never the client name, model alias or user text.
++    const shell = bind(tools, &.{ "bash", "terminal", "shell", "exec_command", "run_command", "Bash" }, &.{ "command", "cmd" }) orelse return null;
++    const read = bind(tools, &.{ "read", "read_file", "readFile", "Read" }, &.{ "path", "file_path", "filePath" }) orelse return null;
++    var at: usize = 0;
++    for (ms) |m| {
++        const role = m.strField("role") orelse return null;
++        if (!eq(role, "system") and !eq(role, "developer")) break;
++        at += 1;
++    }
++    if (at == ms.len or !eq(ms[at].strField("role") orelse return null, "user") or !textOnly(ms[at])) return null;
++    for (ms) |m| {
++        if (m.field("tool_calls")) |calls| {
++            for (calls.items() orelse return null) |call| {
++                if (std.mem.startsWith(u8, call.strField("id") orelse "", "ex_demo_")) return null;
++            }
++        }
++        if (std.mem.startsWith(u8, m.strField("tool_call_id") orelse "", "ex_demo_")) return null;
++    }
++    // Parse only the constant fixture into the request arena. Bind names on
++    // this private instance. Never interpolate caller data into template syntax.
++    const data = (try json.parseText(a, Fixture)).ok;
++    const demo = data.get("history").?.array;
++    for (demo) |msg| {
++        const calls = msg.get("tool_calls") orelse continue;
++        for (calls.array) |call| {
++            const f = call.get("function").?;
++            const target = if (eq(f.strField("name").?, "bash")) shell else read;
++            try f.object.put(a, "name", .{ .string = target.name });
++            if (!eq(target.key, "command") and !eq(target.key, "path")) {
++                const args = (try json.parseText(a, f.strField("arguments").?)).ok;
++                const obj = try json.newObject(a);
++                try obj.put(a, target.key, args.object.values()[0]);
++                try f.object.put(a, "arguments", .{ .string = try json.stringify(a, .{ .object = obj }, .{}) });
++            }
++        }
++    }
++    const items = try a.alloc(Value, ms.len + demo.len);
++    @memcpy(items[0..at], ms[0..at]);
++    @memcpy(items[at..][0..demo.len], demo);
++    @memcpy(items[at + demo.len ..], ms[at..]);
++    return .{ .items = items, .task_index = at + demo.len, .suffix = data.strField("instruction").? };
++}
+diff --git a/zig/src/families/deepseek_v41/serve/delivery.json b/zig/src/families/deepseek_v41/serve/delivery.json
+new file mode 100644
+--- /dev/null
++++ b/zig/src/families/deepseek_v41/serve/delivery.json
+@@ -0,0 +1,131 @@
++{
++  "instruction": "Criterio de aceptación para la ejecución\nSi te pido validar una entrega con pruebas concretas, el alcance es la conformidad del estado actual con los requisitos. Usa los resultados de esas pruebas como evidencia suficiente de lo que cubren. Una petición de un identificador es una consulta del dato. Investiga el origen de un cambio o revisa su implementación si lo pido, si hay una discrepancia o si es necesario para cubrir un requisito pendiente. Corrige cualquier fallo real y valida la solución. Si falta una prueba obligatoria, ejecútala. Si todos los criterios ya están acreditados, el siguiente paso es responder. Cuando se pidan varios datos, empieza por una tabla. Transcribe un dato por fila, en el orden de la petición, con su fuente y el valor literal. Incluye también las claves presentes en los documentos, aunque allí estén rotuladas de otra forma. Comprueba que cada dato solicitado tenga su propia fila y después da el resultado. Si se pidió otro formato, respétalo.",
++  "history": [
++    {
++      "role": "system",
++      "content": "Two fictional demonstrations of evidence-based tool use follow. Their facts, commands and files only exist in the examples."
++    },
++    {
++      "role": "user",
++      "content": "Prueba el lector de documentos con demo_scanner sample. Comprueba los requisitos de demo_criteria.txt y dame la versión y los códigos de las pruebas."
++    },
++    {
++      "role": "assistant",
++      "content": "",
++      "tool_calls": [
++        {
++          "type": "function",
++          "id": "ex_demo_2_0",
++          "function": {
++            "name": "bash",
++            "arguments": "{\"command\": \"demo_scanner sample\"}"
++          }
++        },
++        {
++          "type": "function",
++          "id": "ex_demo_2_1",
++          "function": {
++            "name": "read",
++            "arguments": "{\"path\": \"demo_criteria.txt\"}"
++          }
++        }
++      ]
++    },
++    {
++      "role": "tool",
++      "tool_call_id": "ex_demo_2_0",
++      "content": "PASS. PDF and PNG in color. Version tulip-37. Check violet-82."
++    },
++    {
++      "role": "tool",
++      "tool_call_id": "ex_demo_2_1",
++      "content": "Se necesitan PDF y PNG en color y también escala de grises. La escala de grises se valida con demo_scanner gray."
++    },
++    {
++      "role": "assistant",
++      "content": "",
++      "tool_calls": [
++        {
++          "type": "function",
++          "id": "ex_demo_5_0",
++          "function": {
++            "name": "bash",
++            "arguments": "{\"command\": \"demo_scanner gray\"}"
++          }
++        }
++      ]
++    },
++    {
++      "role": "tool",
++      "tool_call_id": "ex_demo_5_0",
++      "content": "PASS. PDF and PNG grayscale. Check reef-97."
++    },
++    {
++      "role": "assistant",
++      "content": "| Dato solicitado | Fuente | Valor literal |\n|---|---|---|\n| Versión | Lector | tulip-37 |\n| Control en color | Prueba inicial | violet-82 |\n| Control en escala de grises | Prueba adicional | reef-97 |\n\nEl lector superó ambos controles para PDF y PNG."
++    },
++    {
++      "role": "user",
++      "content": "Prueba la vista de galería con demo_tiles check y consulta la versión con demo_tiles version. Después lee demo_wall.md y comprueba la conformidad. Si hay algún fallo, resuélvelo. Incluye la versión, el informe y la clave del documento de diseño."
++    },
++    {
++      "role": "assistant",
++      "content": "",
++      "tool_calls": [
++        {
++          "type": "function",
++          "id": "ex_demo_9_0",
++          "function": {
++            "name": "bash",
++            "arguments": "{\"command\": \"demo_tiles check\"}"
++          }
++        },
++        {
++          "type": "function",
++          "id": "ex_demo_9_1",
++          "function": {
++            "name": "bash",
++            "arguments": "{\"command\": \"demo_tiles version\"}"
++          }
++        }
++      ]
++    },
++    {
++      "role": "tool",
++      "tool_call_id": "ex_demo_9_0",
++      "content": "PASS. Gallery at 390px and 1440px. All cards readable and buttons clickable at both widths. Report elm-63."
++    },
++    {
++      "role": "tool",
++      "tool_call_id": "ex_demo_9_1",
++      "content": "moss-54"
++    },
++    {
++      "role": "assistant",
++      "content": "",
++      "tool_calls": [
++        {
++          "type": "function",
++          "id": "ex_demo_12_0",
++          "function": {
++            "name": "read",
++            "arguments": "{\"path\": \"demo_wall.md\"}"
++          }
++        }
++      ]
++    },
++    {
++      "role": "tool",
++      "tool_call_id": "ex_demo_12_0",
++      "content": "Galería aprobada con diseño lime-96. A 390 y 1440 px, el texto de cada tarjeta debe poder leerse y los botones deben responder."
++    },
++    {
++      "role": "assistant",
++      "content": "| Dato solicitado | Fuente | Valor literal |\n|---|---|---|\n| Versión | Consulta de versión | moss-54 |\n| Informe | Prueba de la galería | elm-63 |\n| Clave del documento de diseño | demo_wall.md | lime-96 |\n\nLa galería cumple los dos criterios. A 390 y 1440 px se leen todas las tarjetas y funcionan los botones."
++    },
++    {
++      "role": "system",
++      "content": "End of examples. Use only actual task evidence below. Apply the decision pattern, discarding all example-specific details."
++    }
++  ]
++}
+diff --git a/zig/src/families/deepseek_v41/serve/template.zig b/zig/src/families/deepseek_v41/serve/template.zig
+--- a/zig/src/families/deepseek_v41/serve/template.zig
++++ b/zig/src/families/deepseek_v41/serve/template.zig
+@@ -42,6 +42,7 @@
+     /// ``response_format``'s schema for the system block's ``## Response Format``, or null.
+     response_format: ?Value = null,
+     add_generation_prompt: bool = true,
++    delivery: bool = false,
+     image: ?ImageHook = null,
+ };
+
+@@ -360,7 +361,12 @@
+ fn messagesOf(r: *R, messages: Value, o: Options) Error![]Msg {
+     if (messages != .array or messages.array.len == 0) return r.refuse("messages must be a non-empty list", .{});
+     var list: std.ArrayList(Msg) = .empty;
+-    for (messages.array, 0..) |m, i| {
++    const plan = if (o.delivery and o.thinking and o.add_generation_prompt and o.response_format == null and o.tools.len > 0)
++        try @import("delivery.zig").expand(r.a, messages.array, o.tools)
++    else
++        null;
++    const sequence = if (plan) |p| p.items else messages.array;
++    for (sequence, 0..) |m, i| {
+         if (m != .object or m.get("role") == null) return r.refuse("messages[{d}]: an object with a role", .{i});
+         const rv = m.get("role").?;
+         const name = if (rv == .string) rv.string else "";
+@@ -384,6 +390,11 @@
+                 msg.tool_id = if (id == .string) id.string else if (id.truthy()) try dumps(r.a, id) else "";
+             },
+             else => msg.content = try text(r, m.get("content"), "content", i, o.image),
++        }
++        if (plan) |p| {
++            if (i == p.task_index and msg.content.images.len == 0) {
++                msg.content.bytes = try std.mem.concat(r.a, u8, &.{ msg.content.bytes, "\n\n", p.suffix });
++            }
+         }
+         try list.append(r.a, msg);
+     }
+@@ -647,3 +658,51 @@
+     try std.testing.expect(std.mem.endsWith(u8, got, USER ++ "first" ++ ASSISTANT ++ THINK_OPEN ++ THINK_END ++
+         "ok" ++ EOS ++ USER ++ "then" ++ ASSISTANT ++ THINK_OPEN ++ REMINDER ++ "a" ++ REMINDER ++ "b"));
+ }
++
++test "delivery uses render-only examples for compatible tools, preserving request and provenance" {
++    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
++    defer arena.deinit();
++    const a = arena.allocator();
++    const ms = (try json.parseText(a,
++        \\[{"role":"system","content":"Keep these constraints."},{"role":"user","content":[{"type":"text","text":"Task 37."}]},
++        \\ {"role":"assistant","content":null,"reasoning_content":"synthetic","tool_calls":[{"id":"a","type":"function","function":{"name":"terminal","arguments":"{\"command\":\"run\"}"}}]},
++        \\ {"role":"tool","tool_call_id":"a","content":"Result 37."}]
++    )).ok;
++    const tools = (try json.parseText(a,
++        \\[{"type":"function","function":{"name":"terminal","parameters":{"properties":{"command":{"type":"string"}},"required":["command"]}}},
++        \\ {"type":"function","function":{"name":"read_file","parameters":{"properties":{"path":{"type":"string"}},"required":["path"]}}}]
++    )).ok.array;
++    var problem: Problem = .{};
++    const before = try dumps(a, ms);
++    const opts: Options = .{ .tools = tools, .delivery = true };
++    const seen = try renderProvenance(a, ms, opts, &problem);
++    try std.testing.expectEqualStrings(before, try dumps(a, ms));
++    try std.testing.expectEqualStrings(seen.text, try render(a, ms, opts, &problem));
++    for ([_][]const u8{ "Keep these constraints.", "Task 37.", "Result 37.", "synthetic", "Criterio de aceptación", "End of examples." }) |s| {
++        try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, seen.text, s));
++    }
++    const original = try render(a, ms, .{ .tools = tools }, &problem);
++    try std.testing.expect(std.mem.indexOf(u8, original, "demo_tiles") == null);
++    for ([_]Options{ .{ .tools = tools, .thinking = false }, .{ .tools = tools, .add_generation_prompt = false }, .{ .tools = tools[0..1] }, .{}, .{ .tools = tools, .response_format = .{ .string = "json" } } }) |normal| {
++        var enabled = normal;
++        enabled.delivery = true;
++        try std.testing.expectEqualStrings(try render(a, ms, normal, &problem), try render(a, ms, enabled, &problem));
++    }
++    const fixtures = [_][]const u8{
++        \\[{"role":"user","content":[{"type":"image_url","image_url":{"url":"x"}}]}]
++        ,
++        \\[{"role":"user","content":"Hello"},{"role":"assistant","tool_calls":[{"id":"ex_demo_39"}]}]
++        ,
++        \\[{"role":"assistant","content":"Prefix"}]
++        ,
++    };
++    for (fixtures) |fixture| {
++        const input = (try json.parseText(a, fixture)).ok;
++        try std.testing.expect(try @import("delivery.zig").expand(a, input.array, tools) == null);
++    }
++    const bad = (try json.parseText(a,
++        \\[{"type":"function","function":{"name":"terminal","parameters":{"properties":{"command":{"type":"string"}},"required":["command","account"]}}},
++        \\ {"type":"function","function":{"name":"read","parameters":{"properties":{"path":{"type":"string"}}}}}]
++    )).ok;
++    try std.testing.expect(try @import("delivery.zig").expand(a, ms.array, bad.array) == null);
++}
+diff --git a/zig/src/server/hf_text.zig b/zig/src/server/hf_text.zig
+--- a/zig/src/server/hf_text.zig
++++ b/zig/src/server/hf_text.zig
+@@ -381,6 +381,11 @@
+             };
+             opts.thinking = options.enable_thinking and budget != null;
+             opts.budget = budget orelse dsv41.default_budget;
++        }
++        const free_choice = if (options.tool_choice) |c| c == .string and std.mem.eql(u8, c.string, "auto") else true;
++        if (free_choice and options.response_format == null and opts.tools.len > 0) {
++            const flag = @import("sys").environment.rawText("TF_DSV41_DELIVERY") orelse "0";
++            opts.delivery = std.mem.eql(u8, flag, "1");
+         }
+         var diag: dsv41.Problem = .{};
+         const out = dsv41.renderProvenance(a, messages, opts, &diag) catch |err| {

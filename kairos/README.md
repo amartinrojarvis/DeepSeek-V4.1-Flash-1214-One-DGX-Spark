@@ -1,6 +1,6 @@
 # Kairos • DeepSeek V4.1 Flash 1214 on GB10
 
-Experimental single-Spark branch for debugging long agent sessions. Use the original release for the unmodified TensorFold build. The five patches here are part of the computed image hash and apply to **all new builds from this branch**. The launcher in this directory is optional.
+Experimental single-Spark branch for debugging long agent sessions. Use the original release for the unmodified TensorFold build. The six patches here are part of the computed image hash and apply to **all new builds from this branch**. The launcher in this directory is optional.
 
 [Measurements and known limitations](RESULTS.md) · The long-context changes do not guarantee timely completion of tool tasks.
 
@@ -10,7 +10,7 @@ Follow the parent recipe's preparation instructions with DERISKED selected. Use 
 
 ```bash
 bash kairos/check-profile.sh
-(cd kairos && python3 -B -m unittest -q test_decision)
+(cd kairos && python3 -B -m unittest -q test_decision test_delivery_probe test_vision)
 (cd scripts && python3 -B -m unittest -q test_prefill_dtopk)
 DRY_RUN=1 bash kairos/start.sh
 ```
@@ -26,8 +26,25 @@ With a prepared machine and the GPU free, run `bash kairos/start.sh`. This profi
 | 0105 | Back off and retry failed captures while preserving previously usable graphs. The backport omits a later regression file and a fixture change absent or divergent at this pin. | [TensorFold be538f0](https://github.com/ashhart/TensorFold/commit/be538f0d49c5eb192b81d53c46eac1f3dc7617ef) |
 | 0106 | Keep empty thought markers in thinking tool histories. Place a latest reminder inside the new assistant turn and avoid duplicate headers. No extra reminders are injected. | [DeepSeek encoding reference](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/blob/main/encoding/encoding.py) |
 | 0107 | Optionally reuse native CUDA image features on the host. Entries belong to one encoder and are keyed by file digest and grid. The image is decoded and validated before lookup. | Local implementation inspired by the second bottleneck discussed in PR 4 |
+| 0108 | Optionally demonstrate when to deliver and when to investigate missing evidence, in the native DeepSeek chat encoder. | Local, synthetic tool histories and a Spanish delivery instruction |
 
 This branch also retains the earlier long-prefill fallback for unbounded dtopk variants. The TensorFold pin is 83b5b7f186570f74066f31454b43f499d54a8628. Check for overlapping upstream fixes before rebasing.
+
+## Server-side delivery examples
+
+The Kairos launcher sets `DELIVERY_EXAMPLES=1`. The top-level launcher leaves it off by default. This switch selects `TF_DSV41_DELIVERY` in the TensorFold process. It works with the native DeepSeek encoder in this build. A custom Jinja override can bypass the encoder. No client command, client extension or extra HTTP service is involved. To isolate its effect an operator can restart the same image with `DELIVERY_EXAMPLES=0`.
+
+For supported requests the renderer constructs a temporary message list with two fictional tool histories between the initial system messages and the first user turn. One shows a second required test after an incomplete pass. The other shows an immediate report when everything is covered. The renderer appends the Spanish validation and reporting instruction to the **rendered first user message**. This changes what the model sees. The input objects, real assistant history, images, tool IDs and tool outputs stay intact. The samples are never sent to an executor. The server still accepts real tool calls and still permits extended thinking. No additional inference call is made.
+
+Activation requires thinking, generation, automatic tool selection, no explicit response format and a text-only initial user message. The client must offer both a command tool and a file reader with compatible string arguments. Supported command names are `bash`, `terminal`, `shell`, `exec_command`, `run_command` and `Bash` with `command` or `cmd`. Readers are `read`, `read_file`, `readFile` and `Read` with `path`, `file_path` or `filePath`. Extra required arguments and conflicting `ex_demo_` call IDs disqualify an otherwise matching pair. Matching does not depend on the username, address, model alias or prompt keywords. A compatible agent can receive the examples on unrelated tasks as well. Text-only chat without tools and unrelated tool schemas keep the old rendering.
+
+The prefix costs input tokens and reduces usable room in the window. It can affect style and language, especially requests for lists of values. A client-side token estimate may miss this overhead. Rewriting or compacting the beginning of a conversation can change eligibility. The examples are a behavioral intervention. A green check still needs an independent audit on real workloads. Avoid stacking the earlier experimental client implementation with this encoder.
+
+The following optional diagnostic replays a different English release task on loopback. A strict pass means either a complete response with all three identifiers or one specific outstanding check. No real shell command is executed. A different legitimate next step is counted as a miss. The metric covers only the first decision.
+
+```bash
+python3 -B kairos/delivery_probe.py --model "$SERVED_NAME" --port "$PORT"
+```
 
 ## Check the next decision
 

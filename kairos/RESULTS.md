@@ -1,6 +1,6 @@
 # Single GB10 evaluation
 
-These are measurements from synthetic tasks on one 128 GB Spark, using an existing DERISKED EXL3 installation, DSpark and native vision. TensorFold was built from 83b5b7f186570f74066f31454b43f499d54a8628 plus the recipe patches. The tested binaries were mounted separately in the existing recipe image. A byte comparison found the same 16 modified Zig files after applying the five branch patches. The standalone shell launch options were checked by dry run. This was not a second full Docker image build from the published checkout.
+These are measurements from synthetic tasks on one 128 GB Spark, using an existing DERISKED EXL3 installation, DSpark and native vision. TensorFold was built from 83b5b7f186570f74066f31454b43f499d54a8628 plus the recipe patches. The tested binaries were mounted separately in the existing recipe image. The earlier comparison through 0107 covered 16 modified Zig files. A separate byte comparison for 0108 covered all 19 changed files in the six branch patches, including the demonstration fixture. The standalone shell launch options were checked by dry run. This was not a second full Docker image build from the published checkout.
 
 ## Long sessions
 
@@ -70,7 +70,7 @@ Across the four short sessions per client, the median time from the first comple
 
 In the 277.06 s OMP example, 199.02 s elapsed across extra turns and 14 actions before the final request. Another 73.98 s elapsed before the first visible text of that request, which reported 3422 reasoning tokens. Streaming the visible answer took 4.06 s. A change that only accelerates streaming would miss most of the delay in this example.
 
-## Final experiment with worked tool examples
+## Early experiment with tool examples alone
 
 A temporary adapter put two synthetic demonstrations before the first user request. One demonstration needs another check. The other answers from the evidence already available. The demonstration uses the client's own declared command and read tools. It has no access to the actual fixture or expected references. The client never executes the example calls. The experiment code is isolated in [experiments](experiments/README.md).
 
@@ -89,4 +89,69 @@ The original request mentioned a compatibility patch. The original fixture had a
 
 Both clients successfully repaired both hidden defects, including a catalog compatibility bug requiring a regression test. In all four repairs a successful terminal check was the last required evidence. The model then answered without any further tools in 4.20 to 9.05 seconds. In the eight already-correct DeepSeek releases with examples, where the last evidence arrived by reading the checklist after a successful test, the next decision was to call more tools in seven cases. This is an association. The tasks also differ in whether the agent changed the code, the verification command and the number of turns.
 
-There were no matches to the selected fictional markers in visible answers or tool arguments in the twelve demonstration sessions. The experiment is deliberately excluded from serving. The speed result did not preserve all required facts, and long-context behavior with demonstrations has not been validated.
+There were no matches to the selected fictional markers in visible answers or tool arguments in the twelve demonstration sessions. This version of the experiment is excluded from serving. Its speed result did not preserve all required facts.
+
+## Native delivery examples in 0108
+
+### What triggered the extra work?
+
+An order test replayed complete tool exchanges with a fixed set of earlier examples. Across two clients, three seeds and two orders of the same evidence, the next response requested more tools 12/12 times when all checks were complete. Eleven requests involved Git. With a missing verification step it requested the right check 12/12 times. These isolated decisions only test how the model responds to a specific history.
+
+With a fixed order, removing a sentence mentioning a prior patch changed the frequency of additional Git requests from 5/6 to 0/6. Immediate delivery only went from 1/6 to 3/6. This is evidence that the phrasing of the request encourages a history audit in this fixture. It does not explain every extra action. The encoder keeps the original request, demonstrates both stopping and following up, and adds a criterion for investigating a discrepancy and returning each requested field.
+
+### Full sessions with isolated Hermes and OMP clients
+
+The same short shipping release task, high effort, 0.6 temperature, DSpark, 0.85 backbone top-p and the same underlying weights were used throughout. The three seeds for the first request were 602, 603 and 604 per client. The first two 0107 runs per client are the 0.85 results above. The third pair ran alongside a repair task on each version. The first four sessions per version ran together. The server was restarted between versions. Ordinary client options were the same, with a temporary measurement adapter for both groups. The model was allowed to take more actions and think without a custom budget. The instrumented runs used synthetic repositories in temporary homes.
+
+Success required a passing check on the final files, an independent audit and three exact references. The post-check interval starts at the first main request where all required evidence was available and ends with the final answer. It includes the cost of writing a useful response. A direct delivery has no tool calls after this point. Durations are medians, except for worst case. Counts are sums across runs.
+
+| Client | Through | Complete | Direct | Total s | Post-check s | Worst post-check s | Model turns | Tools | Extra tools | Reasoning tokens |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Hermes | 0107 | 3/3 | 0/3 | 155.45 | 118.08 | 170.66 | 28 | 48 | 39 | 4961 |
+| Hermes | 0108 | 3/3 | 2/3 | 65.80 | 31.43 | 52.71 | 11 | 16 | 7 | 2131 |
+| OMP | 0107 | 3/3 | 0/3 | 162.32 | 147.02 | 200.32 | 25 | 42 | 33 | 7974 |
+| OMP | 0108 | 3/3 | 3/3 | 63.09 | 44.19 | 60.21 | 9 | 9 | 0 | 2613 |
+| Both | 0107 | 6/6 | 0/6 | 158.89 | 132.55 | 200.32 | 53 | 90 | 72 | 12935 |
+| Both | 0108 | 6/6 | 5/6 | 64.44 | 43.85 | 60.21 | 20 | 25 | 7 | 4744 |
+
+Median time after verification fell by 66.9% on this task. Median time between acquiring the evidence and starting the final model request went from 100.66 s to zero. Median wait for visible text **within the final request** increased from 5.67 s to 30.63 s. The reasoning and answer generation in that request still take time. Neither client reactivated the model after a final answer in these runs.
+
+Across main requests, summed prompt plus completion tokens went from 442301 to 128881. This includes cached tokens. An eligible request carries roughly 1000 additional input tokens. On the first seed, the next request reused 5264 tokens after an initial 5271-token prompt in Hermes and 6416 after 6424 in OMP. The cache hit fraction across all turns was lower with the change, partly because there were fewer warm turns. Changing the first turn or the tool schema can invalidate a prefix.
+
+These are repetitions of one development task used to refine the intervention. They are sensitive to tool choices, cache state, request timing and concurrent work. They do not predict a general speedup or a success rate for unattended projects.
+
+### Other tasks and limits
+
+Both clients fixed the catalog compatibility defect and the CSV byte-order-mark defect, including the required regression tests. Each also passed a rounding bug and a multi-file feature task. The audit used separate functional checks. In eight catalog and CSV sessions both tools were requested in the same round. The requested order of execution cannot be established from those rounds.
+
+On a correct catalog release, Hermes still took 7 extra actions and OMP took 9, versus 7 and 3 in their earlier single controls. On a correct CSV release, Hermes took 0 and OMP took 9, versus 7 and 10. These individual outcomes include a regression. The intervention has **not** eliminated repeated checking across tasks.
+
+Eight separate streaming requests passed with distinct reasoning and visible output, four with supported tools and four controls. Five label tests with changed and reordered images passed and repeated inputs showed prefix hits. These are narrow protocol and image tests. No benchmark exhaustively tests client combinations.
+
+In an additional shipping repair, the lab observer rejected a Hermes request after seven successful engine turns. An independent audit passed on the code, but the client was unable to answer. The observer had checked incoming history too broadly. The triggering field was not retained. The interrupted run was kept separate. With a passive observer both clients repaired the defect and answered with zero further actions after final verification. A simultaneous repeat of the already-correct task again yielded seven extra actions in Hermes and zero in OMP. These repeats are outside the six-run table.
+
+The same client executables then ran in temporary homes against the server directly, without the observer, a client extension or extra prompt text. Both exited successfully and passed the independent audit. All three identifiers appeared in console output. This check measured end-to-end behavior, with elapsed times of 26.65 s and 54.81 s in Hermes and OMP. It did not capture a post-check interval or isolate final-answer text from console output.
+
+The separate English decision probe in delivery_probe.py passed for three seeds on this build. With complete evidence it returned all three references without a call in 3/3 replays. With a missing check it requested precisely the outstanding command in 3/3. These are first decisions from a prepared history. They cannot establish completion of a real session.
+
+### Long-history validation of the initial 0108 implementation
+
+The OMP task above was repeated with 32 earlier exchanges, large files and automatic compaction at 200000 tokens. The first run was alone. The following two started together. All three compacted once into two image frames. Every run passed the independent code check. The overall acceptance criterion also required all three values in a JSON file and ten exact references in the final answer.
+
+| Session | Peak input | Changed prefix TTFT | Subsequent KV reuse | Median warm TTFT | Wall time | File values | References | Complete |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| Solo | 224045 | 76.33 s | 99.35% | 0.92 s | 297.30 s | 0/3 | 10/10 | No |
+| Concurrent A | 224246 | 103.36 s | 98.67% | 1.59 s | 696.88 s | 3/3 | 9/10 | No |
+| Concurrent B | 224396 | 140.10 s | 98.95% | 3.29 s | 595.49 s | 3/3 | 10/10 | Yes |
+
+The first run's audit recorded only whether each key had its expected value. It cannot distinguish an absent file from an invalid format or incorrect content. Both concurrent runs had valid JSON and the expected fields. One response omitted the checklist identifier. The first cold request of the slower run spent 116.14 s queued and took 287.22 s to the first token. The results show strong visual cache reuse and a remaining completeness risk. They cannot isolate the cause of the omissions.
+
+An additional lab-only continuity instruction to save and check requested files led to a valid artifact and a successful repair. It still missed the checklist identifier. It was rejected.
+
+A second one-off lab variant suggested targeted reads of large files and a field-by-field response. It passed, but still crossed the compaction threshold at a peak input of 201111 tokens. It needed 26 tool calls and 415.90 s. One turn produced 5313 tokens, including 5125 reasoning tokens before the implementation and file write. Neither extra instruction is in the released patch. The three main long sessions and these exploratory variants should be evaluated separately.
+
+### Capacity check on the 0108 server
+
+Four independent requests were submitted together with 262037, 262038, 262040 and 262037 fresh input tokens. Each had a different random lookup key, temperature zero, thinking disabled and up to 32 output tokens. All four returned exactly their own key. The server reported no preemptions. A subsequent image check passed. The host minimum available memory was 4452 MiB at 250 ms sampling. This includes other host processes.
+
+Completion times were 149.88, 298.77, 447.89 and 596.42 s, with 0.00, 148.94, 297.82 and 446.93 s in the queue. The maximum running count sampled every two seconds was two. Total elapsed time was 596.47 s for 1048152 fresh input tokens, or 1757.3 input tokens/s including the short replies. These measurements establish successful admission and eventual completion. Most of the long prefill work was serialized. They do not demonstrate four parallel decodes or four long multimodal agent sessions.

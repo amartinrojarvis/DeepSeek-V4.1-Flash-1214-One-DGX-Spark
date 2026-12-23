@@ -1,6 +1,6 @@
 # Worked examples for an isolated benchmark
 
-This experiment failed the quality gate. Nothing in this directory is imported by the launcher or the server. It is included to reproduce the experiment on **synthetic, disposable tasks only**.
+This early example-only experiment missed a required identifier. The [0108 encoder experiment](../README.md#server-side-delivery-examples) adds an explicit acceptance and reporting instruction and has separate measurements. Nothing in this directory is imported by the launcher or the server. It is included to reproduce the experiment on **synthetic, disposable tasks only**.
 
 After taking a copy of the test request, call `augment(payload)` on the copy immediately before inference. The return value is the new payload and an application status. Use `mode="plain"` to encode the same examples as plain JSON text. For the control, use the original payload. Start from the unmodified client history every time. Keep all sampling settings and seeds fixed. Do not send the examples to a tool executor, save them in a chat transcript, or treat a fictional result as a check of the actual project. The example IDs have no relation to the acceptance test.
 

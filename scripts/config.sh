@@ -471,6 +471,7 @@ dsv41_engine_env() {
     "TF_DSV41_STALL_EXIT_S=$STALL_EXIT_S"
     "TF_DRAIN_S=20"
     "TF_SSE_KEEPALIVE_S=15"
+    "TF_DSV41_DELIVERY=${DELIVERY_EXAMPLES:-0}"
     "HF_HUB_OFFLINE=$HF_HUB_OFFLINE"
   )
   if (( TP > 1 )); then
