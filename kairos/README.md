@@ -2,6 +2,8 @@
 
 Experimental single-Spark branch for debugging long agent sessions. Use the original release for the unmodified TensorFold build. The five patches here are part of the computed image hash and apply to **all new builds from this branch**. The launcher in this directory is optional.
 
+[Measurements and known limitations](RESULTS.md) · The long-context changes do not guarantee timely completion of tool tasks.
+
 ## Reproduce the profile
 
 Follow the parent recipe's preparation instructions with DERISKED selected. Use the same model revision, context settings and checkout during preparation and startup. Do not pin IMAGE to an earlier build. A fresh image is needed for the new engine code. The recipe reads scripts/local.sh and .env. Keep private model paths, network settings and credentials there. Retain the original image, assets and configuration for rollback.
